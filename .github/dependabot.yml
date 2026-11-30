@@ -31,6 +31,11 @@ updates:
         update-types:
           - 'minor'
           - 'patch'
+    # Ignorer major-oppdateringer for @types/node så typene matcher Node 24 i engines
+    ignore:
+      - dependency-name: '@types/node'
+        update-types:
+          - 'version-update:semver-major'
     # Prefiks på commit- og PR-titler iht. konvensjonelle commits
     commit-message:
       prefix: 'chore(deps)'
