@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, useTemplateRef } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { Mountain, Camera, X, Check, Loader2, AlertCircle, Image as ImageIcon, Route } from '@lucide/vue'
 import type { TurpostItem } from '@/composables/useTurposter'
 import { useAuth, type GoogleUser, type CheckinResult } from '@/composables/useAuth'
 import { usePrivateTurposter } from '@/composables/usePrivateTurposter'
 import { useFriends, type CheckinVisibility } from '@/composables/useFriends'
 import { compressImageWithExif } from '@/utils/imageCompression'
+import { fetchWeatherSummary } from '@/services/weather'
 import { useGpsTrackStore, type SavedTrack } from '@/stores/gpsTrack'
 import WebcamCapture from '@/components/checkin/WebcamCapture.vue'
 import { useIsMobileDevice } from '@/composables/useIsMobileDevice'
@@ -58,13 +59,63 @@ function removeTrack() {
   selectedTrackId.value = null
 }
 
+const descriptionInputRef = useTemplateRef<HTMLTextAreaElement>('descriptionInputRef')
 const cameraInputRef = useTemplateRef<HTMLInputElement>('cameraInputRef')
 const fileInputRef = useTemplateRef<HTMLInputElement>('fileInputRef')
 const lastSubmittedResult = ref<CheckinResult | null>(null)
 const isWebcamActive = ref(false)
 const isProcessingImage = ref(false)
+const isLoadingWeather = ref(false)
+const hasUserEditedDescription = ref(false)
+let weatherAbortController: AbortController | null = null
 
 const { isMobileDevice } = useIsMobileDevice()
+
+function abortWeatherFetch() {
+  if (weatherAbortController) {
+    weatherAbortController.abort()
+    weatherAbortController = null
+  }
+  isLoadingWeather.value = false
+}
+
+async function loadDefaultWeatherDescription() {
+  abortWeatherFetch()
+  const lat = props.turpost?.lat ?? props.userLocation?.lat
+  const lng = props.turpost?.lng ?? props.userLocation?.lng
+  if (lat === undefined || lng === undefined) return
+
+  const controller = new AbortController()
+  weatherAbortController = controller
+  isLoadingWeather.value = true
+
+  try {
+    const summary = await fetchWeatherSummary(lat, lng, controller.signal)
+    if (
+      !summary ||
+      controller.signal.aborted ||
+      !props.isOpen ||
+      hasUserEditedDescription.value ||
+      description.value.length > 0
+    ) {
+      return
+    }
+
+    description.value = summary
+    await nextTick()
+    const textarea = descriptionInputRef.value
+    if (textarea && props.isOpen && !isSubmitting.value) {
+      textarea.focus()
+      const endPos = description.value.length
+      textarea.setSelectionRange(endPos, endPos)
+    }
+  } finally {
+    if (weatherAbortController === controller) {
+      weatherAbortController = null
+      isLoadingWeather.value = false
+    }
+  }
+}
 
 // Avstandsberegning til turposten
 const distance = computed(() => {
@@ -87,6 +138,7 @@ watch(
   (open) => {
     if (open) {
       description.value = ''
+      hasUserEditedDescription.value = false
       clearFile()
       errorMessage.value = null
       isSuccess.value = false
@@ -98,10 +150,13 @@ watch(
       selectedTrackId.value = null
       isTrackPickerOpen.value = false
       lastSubmittedResult.value = null
+      void loadDefaultWeatherDescription()
     } else {
+      abortWeatherFetch()
       isWebcamActive.value = false
     }
-  }
+  },
+  { immediate: true }
 )
 
 const handleTakePhoto = () => {
@@ -156,7 +211,7 @@ async function processAndSetImage(file: File) {
   }
 }
 
-const clearFile = () => {
+function clearFile() {
   isWebcamActive.value = false
   if (previewUrl.value) {
     URL.revokeObjectURL(previewUrl.value)
@@ -248,6 +303,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeyDown)
+  abortWeatherFetch()
   isWebcamActive.value = false
   if (previewUrl.value) {
     URL.revokeObjectURL(previewUrl.value)
@@ -333,12 +389,14 @@ onUnmounted(() => {
               <label for="checkin-desc">Beskrivelse / Notat fra turen:</label>
               <textarea
                 id="checkin-desc"
+                ref="descriptionInputRef"
                 v-model="description"
                 rows="3"
-                placeholder="Hvordan var turen? Føre, vær, opplevelse..."
+                :placeholder="isLoadingWeather ? 'Henter værdata...' : 'Hvordan var turen? Føre, vær, opplevelse...'"
                 maxlength="500"
                 class="desc-input"
                 :disabled="isSubmitting"
+                @input="hasUserEditedDescription = true"
               ></textarea>
               <div class="char-count">{{ description.length }}/500</div>
             </div>
