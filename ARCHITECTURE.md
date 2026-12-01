@@ -13,8 +13,8 @@ flowchart TD
     subgraph Klient ["📱 1. Klient (TorTur PWA)"]
         direction TB
         UI["Vue 3 + Vite PWA (trillebar.no)<br/><i>Vue Router & `<script setup lang='ts'>`</i>"]
-        Store["Pinia Tilstand & Composables<br/><i>useAuth, useAis, useFriends, useTurposter,<br/>useGeolocation, usePrivateTurposter,<br/>useFirebaseTracks, useTrackPhotos</i>"]
-        MapEngines["Kartmotorer & Visualisering<br/>• <b>Leaflet:</b> 2D hovedkart (10 lag, poster, AIS, spor)<br/>• <b>MapLibre GL:</b> 3D Flyover (terreng, bane, video)"]
+        Store["Pinia Tilstand, Composables & Services<br/><i>useAuth, useAis, useFriends, useTurposter,<br/>useGeolocation, usePrivateTurposter,<br/>useFirebaseTracks, useTrackPhotos, rtdbCache</i>"]
+        MapEngines["Kartmotorer & Visualisering<br/>• <b>Leaflet:</b> 2D hovedkart (17 lag, poster, AIS, spor)<br/>• <b>MapLibre GL:</b> 3D-kart (Map3DModal) & 3D Flyover"]
         UI --> Store --> MapEngines
     end
 
@@ -29,7 +29,7 @@ flowchart TD
         direction LR
         GCloud["☁️ Google Cloud & Data<br/>• Google Drive (bilder per turpost)<br/>• Google Sheets (masterhistorikk & konfig)<br/>• Secret Manager (OAuth2 nøkler)"]
         BW["🚢 BarentsWatch API<br/>• Connect Token (id.barentswatch.no)<br/>• Live AIS (live.ais.barentswatch.no)"]
-        Kart["🗺️ Karttjenester & Statiske Filer<br/>• Kartverket / OSM / Google / Esri fliser<br/>• Terrarium DEM (3D terrenghøyder)<br/>• Statiske turpost-JSON & kommunegrenser"]
+        Kart["🗺️ Karttjenester & Statiske Filer<br/>• Kartverket / OSM / Google / Esri / Mapbox / Carto<br/>• Terrarium DEM (3D terreng) & Geonorge Høyde-API<br/>• Statiske turpost-JSON & kommunegrenser"]
     end
 
     %% Koblinger mellom lagene
@@ -64,7 +64,7 @@ sequenceDiagram
     rect rgb(14, 165, 233, 0.08)
     note over Klient,Drive: Steg A: Binæropplasting av bilde til Google Drive
     Klient->>GCF: POST /uploadCheckinImage (multipart/form-data: bilde, idToken, turpostId)
-    GCF->>GCF: Verifiserer Google ID-token & sjekker ALLOWED_EMAILS
+    GCF->>GCF: Verifiserer Google ID-token & sjekker ALLOWED_EMAILS / Brukere-ark
     GCF->>Drive: Oppretter/finner undermappe for turposten under INNSJEKK_FOLDER_ID
     GCF->>Drive: Laster opp bilde & setter lesetilgang (anyone with link)
     Drive-->>GCF: Bekrefter fil og fil-ID
@@ -75,18 +75,22 @@ sequenceDiagram
     note over Klient,Sheets: Steg B: Registrering i Google Sheets
     Klient->>GCF: POST /uploadCheckinImage (JSON action: "checkin", idToken, turpostId, imageUrl, beskrivelse)
     GCF->>GCF: Verifiserer ID-token
-    GCF->>Sheets: appendRow til "TurpostInnsjekk" (UserID, TurpostID, Timestamp, BildeURL, CheckinID, etc.)
+    GCF->>Sheets: appendRow til "TurpostInnsjekk" (UserID, TurpostID, Timestamp, BildeURL, CheckinID, TrackID)
     Sheets-->>GCF: Rad bekreftet lagret
     GCF-->>Klient: { success: true, checkin: { ... } }
     end
 
     rect rgb(245, 158, 11, 0.08)
-    note over Klient,Firebase: Steg C: Sanntidssynkronisering til venner og felles feed
-    Klient->>Firebase: PUT /turposter/{turpostId}/{checkinId}.json (hvis offentlig)
-    Klient->>Firebase: PUT /brukere/{userId}/checkins/{checkinId}.json
-    Klient->>Firebase: PUT /checkins_visibility/{checkinId}.json (offentlig / venner / privat)
-    Firebase-->>Klient: Synkronisering bekreftet
-    Firebase-)Klient: Sanntidsoppdatering propageres til alle tilkoblede venner
+    note over Klient,Firebase: Steg C: Sanntidssynkronisering til Firebase RTDB & cache-invalidering
+    alt Offentlig / venner / privat innsjekk på fast turpost
+        Klient->>Firebase: PUT /turposter/{turpostId}/{checkinId}.json (kun hvis visibility = all)
+        Klient->>Firebase: PUT /brukere/{userId}/friends_checkins/{checkinId}.json (hvis all/friends)
+        Klient->>Firebase: PUT /brukere/{userId}/private_checkins/{checkinId}.json (hvis private)
+    else Privat turpost («Mine steder»)
+        Klient->>Firebase: PUT /brukere/{userId}/my_spots_checkins/{spotId}/{checkinId}.json
+    end
+    Klient->>Firebase: PUT /checkins_visibility/{checkinId}.json (all / friends / private)
+    Firebase-->>Klient: Synkronisering bekreftet (fetchFirebase invaliderer berørte nøkler i rtdbCache)
     end
 
     Klient-->>Bruker: ✅ Innsjekking fullført og markert på kartet!
@@ -187,13 +191,13 @@ flowchart TD
 
 ## 📍 5. Private Turposter og Forslagssystem
 
-For å utvide kartet utover de 15 200 faste turpostene fra postkassetrimmen, tilbyr systemet to parallelle spor:
+For å utvide kartet utover de ~15 300 faste turpostene fra postkassetrimmen, tilbyr systemet to parallelle spor:
 
 1. **Private Turposter («Mine steder» / `usePrivateTurposter.ts`)**:
-   - Opprettes enkelt ved å holde fingeren nede på kartet (langtrykk) eller høyreklikke med musen.
+   - Opprettes enkelt ved å holde fingeren nede på kartet (langtrykk) eller høyreklikke med musen. For norske koordinater hentes nøyaktig terrenghøyde (moh) automatisk fra Kartverkets/Geonorges Høyde-API (`src/services/elevation.ts`).
    - Lagres under brukerens private node i Firebase: `/<prefix>/brukere/{userId}/my_spots/{spotId}.json`.
    - Kun synlige for den innloggede brukeren via strenge Firebase-sikkerhetsregler.
-   - Brukeren kan sjekke inn på egne private turposter med bilder og notater.
+   - Innsjekkinger på egne private turposter lagres under `/<prefix>/brukere/{userId}/my_spots_checkins/{spotId}/{checkinId}.json` (uten å skrive til offentlige noder). Dersom en privat turpost senere blir godkjent som offentlig, flyttes og ryddes disse innsjekkingene automatisk over til standardnoder (`syncAndCleanApprovedSpotCheckins`).
 2. **Forslag til Offentlige Turposter (`/forslag` / `SpotSuggestionsView.vue`)**:
    - Brukere kan foreslå nye poster til felleskartet.
    - **Automatisk plassering i CSV**: Systemet analyserer eksisterende `mountains.csv` og beregner nøyaktig linjenummer der posten hører hjemme alfabetisk under riktig kommune (`CsvPlacementResult`).
@@ -211,11 +215,11 @@ For å utvide kartet utover de 15 200 faste turpostene fra postkassetrimmen, til
 
 | Komponent | Sikkerhetsmekanisme | Beskrivelse |
 |---|---|---|
-| **Google Cloud Function** | **Secret Manager & ADC** | Kjører under en dedikert Google Service Account med rollen `Secret Manager Secret Accessor`. Henter OAuth2 Refresh Token for Google Drive ved behov og benytter Application Default Credentials (ADC) for Google Sheets API. Verifiserer innkommende `idToken` via `google-auth-library` og begrenser tilgang via `ALLOWED_EMAILS`. |
+| **Google Cloud Function** | **Secret Manager, ADC & Whitelist** | Kjører under en dedikert Google Service Account med rollen `Secret Manager Secret Accessor`. Henter OAuth2 Refresh Token for Google Drive ved behov og benytter Application Default Credentials (ADC) for Google Sheets API. Verifiserer innkommende `idToken` via `google-auth-library` og autoriserer mot `ALLOWED_EMAILS` med fallback til `Brukere`-fanen i Google Sheets (10 min in-memory cache). |
 | **Google Drive** | **Strukturert tilgangsstyring** | Bildene lagres i undermapper per turpost under en fast hovedmappe (`INNSJEKK_FOLDER_ID`). Cloud Function setter leserettighet for alle med lenken (`anyone with link`), slik at bildene kan vises i PWA-en uten å eksponere skrive- eller slettetilgang. |
 | **Google Sheets** | **Skjermet databaselag** | Ingen direkte tilgang fra nettleseren. All lesing og skriving skjer via Cloud Function. |
-| **Webklient (PWA)** | **Google Identity Services (GIS)** | Bruker logger inn med offisiell Google OAuth2. `id_token` lagres i `sessionStorage` og benyttes som bærer-token mot både Cloud Function og Firebase Authentication. |
-| **Firebase Realtime Database** | **Finkornet regelsett** | Regelsett i [database.rules.json](file:///Users/mala/work/github/tortur/database.rules.json) sikrer: <br/>• Autentiserte brukere kan lese felles turposter, godkjente turposter (`approved_spots`) og skrive likes/kommentarer.<br/>• Brukerspesifikke data (`checkins`, `my_spots`, `tracks`, `track_photos`) er låst til brukerens egen `auth.uid`.<br/>• Innsjekkinger og spor deles selektivt med godkjente venner basert på vennelister.<br/>• Forslag til turposter (`spot_suggestions`) er skjermet, og kun administratorer har skrivetilgang til `approved_spots` via `admins`-noden. |
+| **Webklient (PWA)** | **Google Identity Services (GIS)** | Bruker logger inn med offisiell Google OAuth2. `id_token` lagres i `sessionStorage` og benyttes som bærer-token mot både Cloud Function og Firebase Authentication. Personvernvennlig bruksstatistikk via Umami (`VITE_UMAMI_STATS_ID`). |
+| **Firebase Realtime Database** | **Finkornet regelsett & ETag-cache** | Regelsett i [database.rules.json](file:///Users/mala/work/github/tortur/database.rules.json) sikrer: <br/>• Autentiserte brukere kan lese felles turposter, godkjente turposter (`approved_spots`) og skrive likes/kommentarer.<br/>• Private data (`private_checkins`, `my_spots`, `my_spots_checkins`, `settings`) er låst til brukerens egen `auth.uid`.<br/>• `friends_checkins`, `tracks` og `track_photos` (når `sharePhotosWithFriends: true`) deles selektivt med godkjente venner.<br/>• Forslag til turposter (`spot_suggestions`) er skjermet, og kun administratorer har skrivetilgang til `approved_spots` via `admins`-noden.<br/>• Klientside-cache ([rtdbCache.ts](file:///Users/mala/work/github/tortur/src/services/rtdbCache.ts)) bruker IndexedDB + `ETag` (`304 Not Modified`) og tømmes automatisk ved mutasjoner og utlogging. |
 | **BarentsWatch Proxier** | **Server-side Proxy & Caching** | Produksjon: [bw-token.php](file:///Users/mala/work/github/tortur/public/api/bw-token.php) og [bw-ais.php](file:///Users/mala/work/github/tortur/public/api/bw-ais.php) på webhotell hindrer CORS-problemer og beskytter API-et via 25s diskcache og bounding box-filter.<br/>Utvikling: `barentsWatchAisDevPlugin` i [vite.config.ts](file:///Users/mala/work/github/tortur/vite.config.ts) gir samme opplevelse lokalt. |
 
 ---
@@ -229,12 +233,17 @@ tortur/
 ├── src/
 │   ├── App.vue                      # Rotkomponent med Vue Router <RouterView />
 │   ├── main.ts                      # App-initialisering (Vue, Pinia, Router)
-│   ├── types.ts                     # Sentrale TypeScript-domenetypedefinisjoner
+│   ├── types/
+│   │   └── profile.ts               # Sentrale TypeScript-typer for profil og visninger
 │   ├── router/
 │   │   └── index.ts                 # Vue Router: ruter for kart, profil, venner, spor, 3D
+│   ├── services/
+│   │   ├── firebase.ts              # Firebase Auth, fetchFirebase (?auth) og mutasjonshook
+│   │   ├── rtdbCache.ts             # IndexedDB + minnecache med ETag (304) og invalidering
+│   │   └── elevation.ts             # Høydeoppslag (moh) mot Geonorge Høyde-API
 │   ├── views/
 │   │   ├── MapView.vue              # Hovedvisning: 2D Leaflet-kart, lag, kontroller, AIS
-│   │   ├── ProfileView.vue          # Brukerprofil og innsjekkingshistorikk
+│   │   ├── ProfileView.vue          # Brukerprofil med samlede faner (innsjekk, steder, spor, venner)
 │   │   ├── FriendsView.vue          # Venneliste, søk og venneforespørsler
 │   │   ├── FriendProfileView.vue    # Visning av en venns profil og turer
 │   │   ├── MySpotsView.vue          # Administrasjon av egne private turposter
@@ -246,25 +255,31 @@ tortur/
 │   │   ├── MapContextMenu.vue       # Kontekstmeny ved langtrykk/høyreklikk i kartet
 │   │   ├── MapLayerButton.vue       # Hurtigknapp for valg av kartlag
 │   │   ├── AppHeader.vue            # Hovedheader med status, innlogging og meny
-│   │   ├── LocationControls.vue     # GPS-posisjonsknapp og «Følg meg»-indikator
+│   │   ├── LocationControls.vue     # GPS-posisjonsknapp, kompass og «Følg meg»-indikator
 │   │   ├── TurposterPanel.vue       # Fylkes- og kommunevelger med søk og filter
 │   │   ├── TurpostCheckinsModal.vue # Alle innsjekkinger på en valgt turpost
-│   │   ├── CheckinModal.vue         # Innsjekkingsdialog med bildekomprimering
+│   │   ├── CheckinModal.vue         # Innsjekkingsdialog med bildekomprimering og kamera
 │   │   ├── EditCheckinModal.vue     # Redigering og sletting av egne innsjekkinger
 │   │   ├── CheckinSocialSection.vue # Likes (emojis) og kommentarer på innsjekkinger
 │   │   ├── AddTurpostModal.vue      # Dialog for å legge til privat post eller forslag
 │   │   ├── TrackPlaybackPanel.vue   # 2D GPS-spor avspiller med høydeprofil
 │   │   ├── TrackPhotosSection.vue   # Geotaggede turbilder koblet mot GPS-rute
+│   │   ├── TrackVisibilitySelector.vue # Synlighetsvalg for lagrede GPS-spor
+│   │   ├── TrackPickerModal.vue     # Velger for å koble GPS-spor til innsjekking
 │   │   ├── GpsTrackModal.vue        # Opptak, import og administrasjon av GPS-spor
-│   │   ├── checkin/                 # Modulære innsjekkingskomponenter (WebcamCapture, etc.)
+│   │   ├── ZoomableImage.vue        # Fullskjerm bildevisning med pinch-to-zoom og panorering
+│   │   ├── MonthGroupHeader.vue     # Grupperingsheader per måned i lister
+│   │   ├── common/                  # Felles UI-komponenter (LoadingSpinner)
+│   │   ├── checkin/                 # Modulære innsjekkingskomponenter (WebcamCapture, CheckinVisibilitySelector)
+│   │   ├── map3d/                   # Interaktivt 3D-kart i modal (Map3DModal.vue)
 │   │   ├── flyover/                 # 3D Flyover-komponenter:
 │   │   │   ├── FlyoverMap.vue       # MapLibre GL 3D lerret
 │   │   │   ├── FlyoverControls.vue  # Avspillingskontroller, fart og kameramodi
 │   │   │   ├── FlyoverHud.vue       # Sanntids HUD (høyde, fart, stigning, tid)
 │   │   │   └── ElevationProfile.vue # Interaktiv høydeprofil med markør
-│   │   ├── friends/                 # Modulære vennefaner (lister, søk, forespørsler)
-│   │   ├── header/                  # Modulære header-elementer (AisInfoModal, etc.)
-│   │   └── profile/                 # Profilkomponenter og innsjekkingskort
+│   │   ├── friends/                 # Modulære vennefaner (lister, søk, forespørsler, synlighet)
+│   │   ├── header/                  # Modulære header-elementer (AisInfoModal, MapLayerModal, HeaderActionsDropdown)
+│   │   └── profile/                 # Profilfaner, snarveier og innsjekkingskort
 │   ├── composables/
 │   │   ├── useAuth.ts               # Google OAuth2, innsjekk, Cloud Function API
 │   │   ├── useAis.ts                # BarentsWatch AIS: båtsporing, buffer og proxy
@@ -276,6 +291,9 @@ tortur/
 │   │   ├── usePrivateTurposter.ts   # Private turposter («Mine steder») og forslag
 │   │   ├── useFirebaseTracks.ts     # Lagring og deling av GPS-spor i Firebase
 │   │   ├── useTrackPhotos.ts        # EXIF GPS-uttrekk og kobling av bilder til ruter
+│   │   ├── usePinchZoom.ts          # Touch pinch-to-zoom og dobbeltklikk-zoom for bilder
+│   │   ├── useMonthGroups.ts        # Gruppering av innsjekkinger/spor per måned
+│   │   ├── useIsMobileDevice.ts     # Deteksjon av mobil/touch-enheter
 │   │   ├── useAppUpdate.ts          # PWA Service Worker oppdateringsvarsler
 │   │   ├── map/                     # Kart-composables:
 │   │   │   ├── useMapAisLayer.ts    # AIS båtlag med roterende ikoner
@@ -290,27 +308,33 @@ tortur/
 │   │   ├── appState.ts              # Global applikasjonstilstand og modaler
 │   │   └── gpsTrack.ts              # Aktivt GPS-spor, høydeprofil og tilstand
 │   ├── config/
-│   │   └── mapLayers.ts             # Definisjon av de 10 kartlagene og rettigheter
+│   │   └── mapLayers.ts             # Definisjon av de 17 kartlagene og rettigheter
 │   └── utils/
 │       ├── flyoverPath.ts           # Catmull-Rom spline, sampling og kurveglatting
+│       ├── flyoverCameraTerrain.ts  # Terrenghøyde-justering for 3D-kamera
 │       ├── flyoverTileSources.ts    # 3D terreng- og flisekilder (Terrarium DEM)
 │       ├── gpxParser.ts             # GPX/GeoJSON-parsing til GPS-punkter
-│       ├── imageCompression.ts      # Klientside bildekomprimering før opplasting
+│       ├── imageCompression.ts      # Klientside bildekomprimering og EXIF-rotasjon
 │       ├── mapIcons.ts              # Egendefinerte Leaflet DivIcon markører
 │       ├── mapTileLayers.ts         # TileLayer-oppsett for Leaflet
+│       ├── pinchZoomMath.ts         # Matematikk for pinch-zoom og panorering
 │       ├── trackKmMarkers.ts        # Kilometer-markører langs spor
 │       ├── trackPhotoCluster.ts     # Klynging av turbilder langs ruter
-│       └── trackPlayback.ts         # 2D GPS-spor avspillingslogikk
+│       ├── trackPlayback.ts         # 2D GPS-spor avspillingslogikk
+│       └── userId.ts                # Validering og normalisering av bruker-ID
 ├── scripts/
 │   ├── drive-upload-function/       # Google Cloud Function (Node.js v22)
 │   │   ├── src/
 │   │   │   ├── index.js             # HTTP-endepunkt for multipart og JSON API
 │   │   │   ├── auth.js              # Secret Manager og Google Service Account auth
 │   │   │   ├── driveService.js      # Google Drive v3 API (mapper & opplasting)
-│   │   │   └── sheetsService.js     # Google Sheets API (login, checkin, update, delete)
+│   │   │   ├── sheetsService.js     # Google Sheets API (login, checkin, update, delete)
+│   │   │   └── userId.js            # Validering av numerisk Google-bruker-ID
 │   │   ├── deploy.sh                # Distribusjonsskript for Cloud Function
 │   │   └── package.json             # Node.js 22 avhengigheter
-│   └── build-data.js                # Genererer turpost-JSON per kommune fra CSV
+│   ├── build-data.js                # Genererer turpost-JSON per kommune fra CSV
+│   ├── sync-approved-spots.js       # Eksporterer godkjente turposter fra RTDB til mountains.csv
+│   └── generate-favicons.js         # Genererer favicon.ico og apple-touch-icon.png fra SVG
 ├── public/
 │   ├── api/                         # PHP-proxier for webhotell i produksjon
 │   │   ├── bw-token.php             # BarentsWatch OAuth2 Token proxy
@@ -338,7 +362,8 @@ tortur/
    - **Google Sheets**: Tilgjengelig, reviderbar master-database for brukere og innsjekkingshistorikk.
    - **Firebase Realtime Database**: Sub-sekunds toveis synkronisering for sosiale interaksjoner, venneoppdateringer, kommentarer, likes, GPS-spor og forslag.
 5. **Doble kartmotorer for optimal opplevelse**:
-   - **Leaflet** gir et lynraskt, responsivt og batterivennlig 2D-hovedkart på mobil for daglig bruk og innsjekk.
-   - **MapLibre GL** aktiveres on-demand for krevende 3D-terrengoverflyving av GPS-spor med mulighet for videoeksport.
-6. **Robust offline- og PWA-opplevelse**:
-   - Data er delt inn per kommune og caches automatisk av Service Worker via Workbox, slik at appen fungerer selv i områder med dårlig eller fraværende mobildekning.
+   - **Leaflet** gir et lynraskt, responsivt og batterivennlig 2D-hovedkart (med 17 kartlag) på mobil for daglig bruk og innsjekk.
+   - **MapLibre GL** aktiveres on-demand både for interaktivt 3D-kart (`Map3DModal.vue`) og krevende 3D-terrengoverflyving av GPS-spor med mulighet for videoeksport.
+6. **Robust offline-, cache- og PWA-opplevelse**:
+   - Statiske turpostdata er delt inn per kommune og caches av Service Worker via Workbox, slik at appen fungerer selv i områder med dårlig eller fraværende mobildekning.
+   - Dynamiske RTDB-data caches lokalt i IndexedDB med `ETag` (`304 Not Modified`) og automatisk invalidering ved mutasjoner ([rtdbCache.ts](file:///Users/mala/work/github/tortur/src/services/rtdbCache.ts)), noe som kutter Firebase-båndbredde og gir raskere oppstart.
