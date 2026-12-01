@@ -1,6 +1,6 @@
 # ⛰️ TorTur – Ut på tur og like sur
 
-En moderne **Progressive Web App (PWA)** bygget med **Vue 3 (Composition API & `<script setup lang="ts">`)**, **TypeScript**, **Vite**, **Leaflet** og **MapLibre GL** (3D Flyover). Du finner tusenvis av turposter over Norge, med mulighet for å legge til egne. Stor takk til postkassetrimmen.no for datagrunnlaget.
+En moderne **Progressive Web App (PWA)** bygget med **Vue 3 (Composition API & `<script setup lang="ts">`)**, **TypeScript**, **Vite**, **Leaflet** og **MapLibre GL** (3D-kart & 3D Flyover). Du finner over 15 300 turposter i Norge (samt utvalgte poster i utlandet), med mulighet for å legge til egne. Stor takk til postkassetrimmen.no for datagrunnlaget.
 
 ---
 
@@ -8,20 +8,22 @@ En moderne **Progressive Web App (PWA)** bygget med **Vue 3 (Composition API & `
 
 ### 1. 🗺️ Forskjellige Kartlag
 
-TorTur støtter et utvalg kartlag for å gjøre det enkelt å finne fram på tur.
+TorTur støtter 17 kartlag for å gjøre det enkelt å finne fram på tur.
 
 1. **Kartverket Norgeskart** (Standard): Offisielt detaljert norgeskart fra Kartverket med norske stedsnavn og terreng.
-2. **Topografisk (OpenTopoMap)**: Klassiske høydekonturer, terrengskygger og topografi.
-3. **Standard OpenStreetMap**: Raskt, detaljert og universelt verdenskart.
-4. **Satellitt & Flyfoto (Esri)**: Høyoppløselige flyfoto og satellittbilder fra Esri World Imagery (inkluderer offisielle Geovekst-flyfoto i Norge).
-5. **Tur- & Sykkelkart (CyclOSM)**: Tydelige stier, sykkelruter og turveier.
-6. **Kartverket Sjøkart**: Offisielt sjøkart fra Kartverket med dybder, dybdekurver, fyrsektorer og sjømerker.
-7. **OpenSeaMap Sjøkart**: Globalt sjøkart med fyr, bøyer og navigasjonsmerker.
-8. **Google Veikart**: Googles klassiske veikart med gater og interessepunkter _(krever innlogging og admin-tilgang)_.
-9. **Google Satellitt (Hybrid)**: Ekte Google-satellittfoto med påførte veinavn og steder _(krever innlogging og admin-tilgang)_.
-10. **Google Terreng**: Googles terrengkart med høydeforskjeller _(krever innlogging og admin-tilgang)_.
+2. **Kartverket Gråtone**: Nøytralt gråtonekart fra Kartverket som gjør spor og markører ekstra tydelige.
+3. **Topografisk (OpenTopoMap)**: Klassiske høydekonturer, terrengskygger og topografi.
+4. **Standard OpenStreetMap**: Raskt, detaljert og universelt verdenskart.
+5. **Satellitt & Flyfoto (Esri)**: Høyoppløselige flyfoto og satellittbilder fra Esri World Imagery (inkluderer offisielle Geovekst-flyfoto i Norge).
+6. **Tur- & Sykkelkart (CyclOSM)**: Tydelige stier, sykkelruter og turveier.
+7. **Kartverket Sjøkart**: Offisielt sjøkart fra Kartverket med dybder, dybdekurver, fyrsektorer og sjømerker.
+8. **OpenSeaMap Sjøkart**: Globalt sjøkart med fyr, bøyer og navigasjonsmerker.
+9. **CARTO (Voyager, Positron, Dark Matter)**: Rene og moderne bakgrunnskart i lys og mørk drakt.
+10. **Mapbox (Outdoors, Satellitt, Veikart)**: Detaljerte tur-, satellitt- og veikart _(krever innlogging)_.
+11. **Google (Veikart, Satellitt Hybrid, Terreng)**: Googles kartlag _(krever innlogging og admin-tilgang)_.
 
 - **Smart utlandsdeteksjon**: Hvis brukeren befinner seg utenfor Norges grenser, detekteres dette automatisk via koordinatene, og kartet skifter sømløst fra Kartverket Norgeskart til OpenStreetMap for optimal visning.
+- **Interaktivt 3D-kart**: Åpne dagens kartutsnitt i interaktivt 3D-terreng (`Map3DModal`) med synlige turposter.
 
 ---
 
@@ -29,7 +31,7 @@ TorTur støtter et utvalg kartlag for å gjøre det enkelt å finne fram på tur
 
 - **Finn min posisjon**: Henter nøyaktige koordinater via enhetens GPS og sentrerer kartet med jevn animasjon.
 - **Pulserende markør**: Egendefinert markør med radaranimasjon, retningsvisning (kompasskurs/heading) og nøyaktighetsradius (± meter).
-- **Kontekstmeny i kartet (Høyreklikk / Langtrykk)**: Langtrykk på berøringsskjerm eller høyreklikk med mus åpner en kontekstmeny der du kan opprette en turpost direkte på punktet eller vise turposter i nærheten av punktet.
+- **Kontekstmeny i kartet (Høyreklikk / Langtrykk)**: Langtrykk på berøringsskjerm eller høyreklikk med mus åpner en kontekstmeny der du kan opprette en turpost direkte på punktet, vise turposter i nærheten eller skjule turposter i kartet.
 
 ---
 
@@ -42,15 +44,15 @@ TorTur støtter et utvalg kartlag for å gjøre det enkelt å finne fram på tur
 
 ### 4. 🥾 GPS-spor, Ruteopptak & Geotaggede Turbilder
 
-- **Import av GPX og GeoJSON**: Importer gps-spor en app som f.eks MyGPSLog.
-- **Geotaggede turbilder langs ruten**: Velg bilder tatt under turen. Appen leser automatisk EXIF GPS-metadata (`exifr`) og matcher bildene mot GPS-sporet. Bildene vises som fotomarkører langs ruten på kartet med forhåndsvisning. Disse bildene lastes opp til din provate Google Drive under folderen "\\TorTur\\\<SPORNAVN\>\\"
-- **Interaktiv 2D-spiller**: Spill av turen på kartet med justerbar hastighet, vis kilometer-markører og evt bilder langs sporet.
+- **Import av GPX og GeoJSON**: Importer GPS-spor fra en app som f.eks. MyGPSLog, og velg synlighet (privat eller delt med venner).
+- **Geotaggede turbilder langs ruten**: Velg bilder tatt under turen. Appen leser automatisk EXIF GPS-metadata (`exifr`) og matcher bildene mot GPS-sporet. Bildene vises som fotomarkører langs ruten på kartet med fullskjerms forhåndsvisning og pinch-to-zoom, og kan også deles med venner. Disse bildene lastes opp til din private Google Drive under mappen `\TorTur\<SPORNAVN>\`.
+- **Interaktiv 2D-spiller**: Spill av turen på kartet med justerbar hastighet, vis kilometer-markører og ev. bilder langs sporet.
 - **3D-visning av turen over terreng**: Se GPS-sporet ditt i et fullt 3D-terreng med satellitt- eller topografiske kartfliser ved hjelp av MapLibre GL.
 
 ### 5. 📸 Innsjekking & Turbilder (Google Drive & Sheets)
 
-- **Registrer turpostbesøk**: Dato, klokkeslett, personlig turbeskrivelse og turbilde.
-- **Klientside bildekomprimering**: Bilder komprimeres automatisk i nettleseren før opplasting for å spare mobildata og sikre rask respons.
+- **Registrer turpostbesøk**: Dato, klokkeslett, personlig turbeskrivelse, ev. tilknyttet GPS-spor og turbilde.
+- **Klientside bildekomprimering & rotasjon**: Bilder roteres automatisk riktig ut fra EXIF-data og komprimeres i nettleseren før opplasting for å spare mobildata og sikre rask respons. Alle turbilder kan åpnes i fullskjerm med pinch-to-zoom.
 - **Redigering og sletting**: Brukere kan i ettertid redigere turbeskrivelsen, endre synlighet eller slette egne innsjekkinger og/eller bilder.
 
 ---
@@ -90,13 +92,14 @@ For å sikre at appen laster umiddelbart på mobil og svake nettverk, er turpost
 2. **`turposter/<fylke>/<kommune>.json`**: Når en bruker velger en kommune, hentes kun den spesifikke JSON-filen for det aktuelle området.
 3. **ASCII-normalisering**: Mappe- og filnavn konverteres automatisk til standard ASCII-strenger (f.eks. `oestfold`, `moere-og-romsdal`, `luster`), noe som eliminerer URL-kodingsproblemer på tvers av nettlesere og webservere.
 4. **Offline Service Worker**: Både kartfliser fra OSM/Kartverket og turpost-JSON lagres i lokal cache ved visning.
+5. **RTDB-cache med ETag og IndexedDB**: Dynamiske data fra Firebase Realtime Database caches lokalt (`src/services/rtdbCache.ts`) med `ETag` (`304 Not Modified`) og automatisk invalidering ved skriving, for raskere oppstart og lavere databruk.
 
 ---
 
 ### 🏗️ Arkitektur og Prosjektstruktur
 
 > [!TIP]
-> For en komplett teknisk gjennomgang med detaljerte Mermaid-diagrammer over dataflyt, sikkerhetsmodeller og skytjenester, se [ARCHITECTURE.md](file:///Users/mala/work/github/tortur/ARCHITECTURE.md).
+> For en komplett teknisk gjennomgang med detaljerte Mermaid-diagrammer over dataflyt, sikkerhetsmodeller og skytjenester, se [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
@@ -105,7 +108,7 @@ For å sikre at appen laster umiddelbart på mobil og svake nettverk, er turpost
 ### Forutsetninger
 
 - **Git**
-- **Node.js** v22+ eller v24+
+- **Node.js** `>=24.18.1` (se `engines.node` i `package.json`)
 - **npm**
 - **Google Cloud Account** (for produksjonsdrift)
   - Google Cloud Project med en Google OAuth 2.0 Client
@@ -180,7 +183,7 @@ npm run preview
 
 ## 📄 Lisenser og Datakilder
 
-- **Kartdata & Fliser**: &copy; [OpenStreetMap](https://www.openstreetmap.org/copyright) bidragsytere, [Kartverket](https://www.kartverket.no), [OpenTopoMap](https://opentopomap.org), [CyclOSM](https://www.cyclosm.org), [Esri](https://www.esri.com).
-- **Kommunegrenser**: Basert på administrative enheter fra [Kartverket / Geonorge](https://www.geonorge.no) (NLOD-lisens).
+- **Kartdata & Fliser**: &copy; [OpenStreetMap](https://www.openstreetmap.org/copyright) bidragsytere, [Kartverket](https://www.kartverket.no), [OpenTopoMap](https://opentopomap.org), [CyclOSM](https://www.cyclosm.org), [Esri](https://www.esri.com), [CARTO](https://carto.com), [Mapbox](https://www.mapbox.com).
+- **Kommunegrenser & Høydedata**: Basert på administrative enheter og Geonorges Høyde-API fra [Kartverket / Geonorge](https://www.geonorge.no) (NLOD-lisens).
 - **Turpostdata**: Hentet fra `data/mountains.csv` med utgangspunkt fra postkassetrimmen.no.
 - **AIS Skipsdata**: Levert av [BarentsWatch](https://www.barentswatch.no) og [Kystverket](https://www.kystverket.no) via åpent API (NLOD-lisens).
