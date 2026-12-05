@@ -8,7 +8,7 @@ En moderne **Progressive Web App (PWA)** bygget med **Vue 3 (Composition API & `
 
 ### 1. 🗺️ Forskjellige Kartlag
 
-TorTur støtter 17 kartlag for å gjøre det enkelt å finne fram på tur.
+TorTur støtter flere kartlag for å gjøre det enkelt å finne fram på tur.
 
 1. **Kartverket Norgeskart** (Standard): Offisielt detaljert norgeskart fra Kartverket med norske stedsnavn og terreng.
 2. **Kartverket Gråtone**: Nøytralt gråtonekart fra Kartverket som gjør spor og markører ekstra tydelige.
@@ -108,7 +108,7 @@ For å sikre at appen laster umiddelbart på mobil og svake nettverk, er turpost
 ### Forutsetninger
 
 - **Git**
-- **Node.js** `>=24.18.1` (se `engines.node` i `package.json`)
+- **Node.js** `>=24` (se `engines.node` i `package.json`)
 - **npm**
 - **Google Cloud Account** (for produksjonsdrift)
   - Google Cloud Project med en Google OAuth 2.0 Client
