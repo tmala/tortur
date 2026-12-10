@@ -353,6 +353,7 @@ onUnmounted(() => {
             <FriendsListTab
               v-if="activeTab === 'friends'"
               :friends="friends"
+              :current-user="currentUser"
               :action-loading-id="actionLoadingId"
               @view-profile="(friend) => emit('view-friend-profile', friend)"
               @remove-friend="handleRemoveFriend"
