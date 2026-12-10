@@ -302,6 +302,7 @@ async function handleSetVisibility(visibility: CheckinVisibility) {
       <FriendsListTab
         v-if="activeSubTab === 'friends'"
         :friends="friends"
+        :current-user="currentUser"
         :is-loading="isFriendsLoading"
         :action-loading-id="actionLoadingId"
         @view-profile="(friend) => emit('view-friend-profile', friend)"

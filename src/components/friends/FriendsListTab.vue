@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { Users, UserPlus, User, UserMinus, Loader2 } from '@lucide/vue'
 import type { FriendUser } from '@/composables/useFriends'
+import type { GoogleUser } from '@/composables/useAuth'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
+import FriendsLeaderboard from '@/components/friends/FriendsLeaderboard.vue'
 
 withDefaults(
   defineProps<{
     friends: FriendUser[]
+    currentUser?: GoogleUser | null
     actionLoadingId: string | null
     isLoading?: boolean
   }>(),
   {
+    currentUser: null,
     isLoading: false,
   },
 )
@@ -43,53 +47,61 @@ const emit = defineEmits<{
       </button>
     </div>
 
-    <div v-else class="friends-list">
-      <div v-for="friend in friends" :key="friend.userId" class="friend-card">
-        <div
-          class="friend-user-info clickable"
-          @click="emit('view-profile', friend)"
-          title="Klikk for å se profil og innsjekkinger"
-        >
-          <div class="avatar-wrap">
-            <img
-              v-if="friend.avatarUrl"
-              :src="friend.avatarUrl"
-              :alt="friend.userName"
-              class="avatar-img"
-              referrerpolicy="no-referrer"
-            />
-            <div v-else class="avatar-fallback">
-              <Users :size="18" />
+    <template v-else>
+      <div class="friends-list">
+        <div v-for="friend in friends" :key="friend.userId" class="friend-card">
+          <div
+            class="friend-user-info clickable"
+            @click="emit('view-profile', friend)"
+            title="Klikk for å se profil og innsjekkinger"
+          >
+            <div class="avatar-wrap">
+              <img
+                v-if="friend.avatarUrl"
+                :src="friend.avatarUrl"
+                :alt="friend.userName"
+                class="avatar-img"
+                referrerpolicy="no-referrer"
+              />
+              <div v-else class="avatar-fallback">
+                <Users :size="18" />
+              </div>
+            </div>
+            <div class="friend-names">
+              <span class="friend-name">{{ friend.userName }}</span>
+              <span v-if="friend.email" class="friend-email">{{ friend.email }}</span>
             </div>
           </div>
-          <div class="friend-names">
-            <span class="friend-name">{{ friend.userName }}</span>
-            <span v-if="friend.email" class="friend-email">{{ friend.email }}</span>
+
+          <div class="friend-actions">
+            <button
+              class="btn-view-profile"
+              @click="emit('view-profile', friend)"
+              title="Se profil og innsjekkinger"
+            >
+              <User :size="13" />
+              <span>Profil</span>
+            </button>
+            <button
+              class="btn-remove-friend"
+              :disabled="actionLoadingId === friend.userId"
+              @click="emit('remove-friend', friend)"
+              title="Avslutt vennskap"
+            >
+              <Loader2 v-if="actionLoadingId === friend.userId" :size="14" class="spin" />
+              <UserMinus v-else :size="14" />
+              <span>Fjern</span>
+            </button>
           </div>
         </div>
-
-        <div class="friend-actions">
-          <button
-            class="btn-view-profile"
-            @click="emit('view-profile', friend)"
-            title="Se profil og innsjekkinger"
-          >
-            <User :size="13" />
-            <span>Profil</span>
-          </button>
-          <button
-            class="btn-remove-friend"
-            :disabled="actionLoadingId === friend.userId"
-            @click="emit('remove-friend', friend)"
-            title="Avslutt vennskap"
-          >
-            <Loader2 v-if="actionLoadingId === friend.userId" :size="14" class="spin" />
-            <UserMinus v-else :size="14" />
-            <span>Fjern</span>
-          </button>
-        </div>
       </div>
-    </div>
+
+      <FriendsLeaderboard
+        v-if="currentUser"
+        :friends="friends"
+        :current-user="currentUser"
+      />
+    </template>
   </div>
 </template>
 
