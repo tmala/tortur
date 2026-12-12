@@ -39,6 +39,27 @@ export interface CheckinParams {
   trackId?: string
   visibility?: 'all' | 'friends' | 'private'
   skipFirebaseSync?: boolean
+  clientTimestamp?: string
+  clientCheckinId?: string
+  preUploadedImageUrl?: string
+}
+
+export class NetworkUnavailableError extends Error {
+  constructor(message = 'Ingen mobildekning eller nettverksforbindelse.') {
+    super(message)
+    this.name = 'NetworkUnavailableError'
+  }
+}
+
+export function isNetworkUnavailableError(err: unknown): boolean {
+  if (err instanceof NetworkUnavailableError) return true
+  if (err instanceof TypeError) return true
+  if (err instanceof Error && err.name === 'AbortError') return true
+  return false
+}
+
+function isTransientHttpStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504
 }
 
 export interface CheckinResult {
@@ -405,6 +426,9 @@ async function uploadImageToDrive(
       body: formData,
       signal: controller.signal
     })
+    if (isTransientHttpStatus(res.status)) {
+      throw new NetworkUnavailableError(`Midlertidig nettverksfeil ved bildeopplasting (status ${res.status}).`)
+    }
     if (!res.ok) {
       const errData = (await res.json().catch(() => ({}))) as Record<string, unknown>
       throw new Error((errData.error as string) || `Opplasting til Google Drive feilet med status ${res.status}`)
@@ -414,15 +438,39 @@ async function uploadImageToDrive(
       throw new Error(data.error || 'Mangler bilde-URL fra opplastingstjenesten.')
     }
     return data.imageUrl
+  } catch (err: unknown) {
+    if (err instanceof NetworkUnavailableError) throw err
+    if (err instanceof TypeError || (err instanceof Error && err.name === 'AbortError')) {
+      throw new NetworkUnavailableError('Kunne ikke laste opp bilde på grunn av manglende nettverksforbindelse.')
+    }
+    throw err
   } finally {
     clearTimeout(timeoutId)
   }
 }
 
-// =============================================================================
-// Send innsjekk til backend (Google Cloud Function)
-// =============================================================================
-async function submitCheckin(params: CheckinParams): Promise<CheckinResult> {
+/**
+ * Steg 1 (resumerbart): Laster opp bilde til Drive dersom Cloud Function-URL er konfigurert.
+ * Returnerer bilde-URL, eller undefined dersom Drive-opplasting ikke er konfigurert.
+ * Kaster NetworkUnavailableError ved nettverksfeil/timeout/502-504.
+ */
+export async function uploadCheckinImage(
+  file: File,
+  turpostId: string | number,
+): Promise<string | undefined> {
+  const driveUploadUrl = getDriveUploadUrl()
+  if (!driveUploadUrl) return undefined
+  return uploadImageToDrive(file, turpostId, currentIdToken.value || undefined)
+}
+
+/**
+ * Steg 2 (resumerbart): Sender innsjekking til backend (Google Cloud Function).
+ * Kaster NetworkUnavailableError ved nettverksfeil, timeout (AbortError) eller 502/503/504.
+ */
+export async function postCheckinToBackend(
+  params: CheckinParams,
+  uploadedImageUrl?: string,
+): Promise<CheckinResult> {
   if (!API_URL) {
     throw new Error('VITE_API_URL er ikke konfigurert i miljøvariabler.')
   }
@@ -430,19 +478,22 @@ async function submitCheckin(params: CheckinParams): Promise<CheckinResult> {
     throw new Error('Du må være innlogget for å sjekke inn.')
   }
 
-  let uploadedImageUrl: string | undefined = undefined
+  let finalImageUrl: string | undefined = uploadedImageUrl || params.preUploadedImageUrl
   let imagePayload: { base64: string; mimeType: string; fileName: string } | undefined
 
-  if (params.imageFile) {
+  if (params.imageFile && !finalImageUrl) {
     const driveUploadUrl = getDriveUploadUrl()
     if (driveUploadUrl) {
       try {
-        uploadedImageUrl = await uploadImageToDrive(
+        finalImageUrl = await uploadImageToDrive(
           params.imageFile,
           params.turpostId,
           currentIdToken.value || undefined
         )
       } catch (uploadErr: unknown) {
+        if (uploadErr instanceof NetworkUnavailableError) {
+          throw uploadErr
+        }
         console.warn('Bildeopplasting via Cloud Function feilet, bruker fallback til API/AppsScript:', uploadErr)
         const base64 = await fileToBase64(params.imageFile)
         imagePayload = {
@@ -469,9 +520,11 @@ async function submitCheckin(params: CheckinParams): Promise<CheckinResult> {
     turpostId: String(params.turpostId),
     turpostName: params.turpostName || '',
     description: params.description || '',
-    imageUrl: uploadedImageUrl,
+    imageUrl: finalImageUrl,
     image: imagePayload,
-    trackId: params.trackId || undefined
+    trackId: params.trackId || undefined,
+    clientTimestamp: params.clientTimestamp || undefined,
+    clientCheckinId: params.clientCheckinId || undefined,
   }
 
   const controller = new AbortController()
@@ -486,11 +539,18 @@ async function submitCheckin(params: CheckinParams): Promise<CheckinResult> {
     })
   } catch (err: unknown) {
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('Nettverksforespørselen tok for lang tid (tidsavbrudd etter 45 sekunder). Sjekk internettforbindelsen og prøv igjen.')
+      throw new NetworkUnavailableError('Nettverksforespørselen tok for lang tid (tidsavbrudd etter 45 sekunder). Sjekk internettforbindelsen og prøv igjen.')
+    }
+    if (err instanceof TypeError) {
+      throw new NetworkUnavailableError('Ingen nettverksforbindelse. Innsjekkingen kan lagres lokalt og sendes senere.')
     }
     throw err
   } finally {
     clearTimeout(timeoutId)
+  }
+
+  if (isTransientHttpStatus(response.status)) {
+    throw new NetworkUnavailableError(`Tjeneren er midlertidig utilgjengelig (status ${response.status}).`)
   }
 
   if (!response.ok) {
@@ -518,53 +578,96 @@ async function submitCheckin(params: CheckinParams): Promise<CheckinResult> {
   if (checkinResult?.userId) {
     checkinResult.userId = normalizeUserId(checkinResult.userId) || checkinResult.userId
   }
+  if (params.clientTimestamp && !checkinResult.timestamp) {
+    checkinResult.timestamp = params.clientTimestamp
+  }
+
+  return checkinResult
+}
+
+/**
+ * Steg 3 (resumerbart): Synkroniserer innsjekkingen direkte til Firebase Realtime Database.
+ */
+export async function syncCheckinToFirebase(
+  checkinResult: CheckinResult,
+  params: CheckinParams,
+  options?: { throwOnError?: boolean },
+): Promise<void> {
+  const fbConfig = await getFirebaseConfig()
+  if (!fbConfig || !checkinResult.id || !user.value || !isValidUserId(user.value.userId)) {
+    return
+  }
+  try {
+    const cleanUserId = normalizeUserId(user.value.userId)
+    const visibility = params.visibility || checkinResult.visibility || 'all'
+    checkinResult.visibility = visibility
+    const firebaseItem: FirebaseCheckinItem = {
+      id: checkinResult.id,
+      userId: cleanUserId,
+      userName: user.value.userName,
+      userAvatar: user.value.avatarUrl || '',
+      turpostId: String(params.turpostId),
+      turpostName: params.turpostName || '',
+      timestamp: params.clientTimestamp || checkinResult.timestamp || new Date().toISOString(),
+      description: params.description || '',
+      imageUrl: checkinResult.imageUrl || '',
+      trackId: params.trackId || checkinResult.trackId || undefined,
+      visibility
+    }
+    const itemJson = JSON.stringify(firebaseItem)
+    const promises: Promise<Response>[] = []
+
+    if (visibility === 'private') {
+      const privateUrl = `${fbConfig.dbUrl}/${fbConfig.prefix}/brukere/${encodeURIComponent(cleanUserId)}/private_checkins/${encodeURIComponent(checkinResult.id)}.json`
+      promises.push(fetchFirebase(privateUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: itemJson }))
+    } else {
+      const friendsUrl = `${fbConfig.dbUrl}/${fbConfig.prefix}/brukere/${encodeURIComponent(cleanUserId)}/friends_checkins/${encodeURIComponent(checkinResult.id)}.json`
+      promises.push(fetchFirebase(friendsUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: itemJson }))
+
+      if (visibility === 'all') {
+        const turpostUrl = `${fbConfig.dbUrl}/${fbConfig.prefix}/turposter/${encodeURIComponent(String(params.turpostId))}/${encodeURIComponent(checkinResult.id)}.json`
+        promises.push(fetchFirebase(turpostUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: itemJson }))
+      }
+    }
+
+    const visUrl = `${fbConfig.dbUrl}/${fbConfig.prefix}/checkins_visibility/${encodeURIComponent(checkinResult.id)}.json`
+    promises.push(fetchFirebase(visUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(visibility) }))
+
+    const responses = await Promise.all(promises)
+    if (options?.throwOnError) {
+      const failed = responses.find((r) => !r.ok)
+      if (failed) {
+        if (isTransientHttpStatus(failed.status)) {
+          throw new NetworkUnavailableError(`Midlertidig Firebase-feil (status ${failed.status}).`)
+        }
+        throw new Error(`Firebase-synkronisering feilet (status ${failed.status}).`)
+      }
+    }
+  } catch (fbErr) {
+    if (options?.throwOnError) {
+      if (fbErr instanceof TypeError) {
+        throw new NetworkUnavailableError('Nettverksfeil ved lagring i Firebase.')
+      }
+      throw fbErr
+    }
+    console.warn('[useAuth] Feil ved direkte lagring av innsjekking i Firebase:', fbErr)
+  }
+}
+
+export function isCurrentIdTokenExpired(): boolean {
+  return isJwtExpired(currentIdToken.value)
+}
+
+// =============================================================================
+// Send innsjekk til backend (Google Cloud Function)
+// =============================================================================
+async function submitCheckin(params: CheckinParams): Promise<CheckinResult> {
+  const checkinResult = await postCheckinToBackend(params)
 
   // Synkroniser innsjekkingen direkte til Firebase Realtime Database fra webappen
   // (hoppes over for private turposter som lagres under my_spots_checkins i stedet)
   if (!params.skipFirebaseSync) {
-    const fbConfig = await getFirebaseConfig()
-    if (fbConfig && checkinResult.id && user.value && isValidUserId(user.value.userId)) {
-      try {
-        const cleanUserId = normalizeUserId(user.value.userId)
-        const visibility = params.visibility || checkinResult.visibility || 'all'
-        checkinResult.visibility = visibility
-        const firebaseItem: FirebaseCheckinItem = {
-          id: checkinResult.id,
-          userId: cleanUserId,
-          userName: user.value.userName,
-          userAvatar: user.value.avatarUrl || '',
-          turpostId: String(params.turpostId),
-          turpostName: params.turpostName || '',
-          timestamp: checkinResult.timestamp || new Date().toISOString(),
-          description: params.description || '',
-          imageUrl: checkinResult.imageUrl || '',
-          trackId: params.trackId || checkinResult.trackId || undefined,
-          visibility
-        }
-        const itemJson = JSON.stringify(firebaseItem)
-        const promises: Promise<unknown>[] = []
-
-        if (visibility === 'private') {
-          const privateUrl = `${fbConfig.dbUrl}/${fbConfig.prefix}/brukere/${encodeURIComponent(cleanUserId)}/private_checkins/${encodeURIComponent(checkinResult.id)}.json`
-          promises.push(fetchFirebase(privateUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: itemJson }))
-        } else {
-          const friendsUrl = `${fbConfig.dbUrl}/${fbConfig.prefix}/brukere/${encodeURIComponent(cleanUserId)}/friends_checkins/${encodeURIComponent(checkinResult.id)}.json`
-          promises.push(fetchFirebase(friendsUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: itemJson }))
-
-          if (visibility === 'all') {
-            const turpostUrl = `${fbConfig.dbUrl}/${fbConfig.prefix}/turposter/${encodeURIComponent(String(params.turpostId))}/${encodeURIComponent(checkinResult.id)}.json`
-            promises.push(fetchFirebase(turpostUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: itemJson }))
-          }
-        }
-
-        const visUrl = `${fbConfig.dbUrl}/${fbConfig.prefix}/checkins_visibility/${encodeURIComponent(checkinResult.id)}.json`
-        promises.push(fetchFirebase(visUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(visibility) }))
-
-        await Promise.all(promises)
-      } catch (fbErr) {
-        console.warn('[useAuth] Feil ved direkte lagring av innsjekking i Firebase:', fbErr)
-      }
-    }
+    await syncCheckinToFirebase(checkinResult, params)
   }
 
   return checkinResult

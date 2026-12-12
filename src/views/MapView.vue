@@ -38,6 +38,7 @@ import { useGeoDetect } from '@/composables/useGeoDetect'
 import { useGpsTrackStore, type SavedTrack } from '@/stores/gpsTrack'
 import { useAppUpdate } from '@/composables/useAppUpdate'
 import { useAppStateStore } from '@/stores/appState'
+import { usePendingCheckins } from '@/composables/usePendingCheckins'
 
 const router = useRouter()
 const appState = useAppStateStore()
@@ -1150,9 +1151,16 @@ watch(
   },
 )
 
+const { onSynced: onPendingCheckinSynced } = usePendingCheckins()
+let unsubscribePendingSynced: (() => void) | null = null
+
 // Last hierarki og forsøk automatisk å hente brukerens geolokasjon og lokale turposter ved oppstart
 onMounted(async () => {
   window.addEventListener('keydown', handleLightboxKeydown)
+  unsubscribePendingSynced = onPendingCheckinSynced((result) => {
+    handleCheckinSubmitted(result)
+    void loadMyCheckins()
+  })
   loadHierarchy()
   try {
     const loc = await getCurrentPosition({ timeout: 5000, enableHighAccuracy: true })
@@ -1175,6 +1183,10 @@ watch(coords, (newCoords) => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleLightboxKeydown)
+  if (unsubscribePendingSynced) {
+    unsubscribePendingSynced()
+    unsubscribePendingSynced = null
+  }
   stopAisPoll()
 })
 </script>
