@@ -2,6 +2,7 @@ import { test, describe, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { isValidUserId, cellToString } from '../src/userId.js'
 import {
+  handleCheckin,
   isEmailWhitelistedInSheet,
   isUserAuthorizedForUpload,
   _clearWhitelistCache
@@ -244,6 +245,91 @@ describe('whitelist og fallback til regneark for bildeopplasting', () => {
     })
 
     assert.equal(res, false)
+  })
+})
+
+describe('handleCheckin idempotens og clientTimestamp', () => {
+  test('bruker clientTimestamp og clientCheckinId, og unngår duplikat ved nytt forsøk', async () => {
+    const storedRows = [['UserID', 'TurpostID', 'TimeStamp', 'Beskrivelse', 'BildeURL', 'CheckinID', 'TrackID']]
+    let appendCount = 0
+
+    const mockSheets = {
+      spreadsheets: {
+        values: {
+          get: async ({ range }) => {
+            if (range.startsWith('Brukere!')) {
+              return {
+                data: {
+                  values: [
+                    ['UserID', 'Navn', 'E-post', 'Avatar', 'Admin'],
+                    ['1001', 'Martin', 'martin@example.com', '', 'FALSE']
+                  ]
+                }
+              }
+            }
+            if (range.startsWith('System!')) {
+              return { data: { values: [['Key', 'Value']] } }
+            }
+            if (range.startsWith('Innsjekk!')) {
+              return { data: { values: storedRows } }
+            }
+            return { data: { values: [] } }
+          },
+          append: async ({ requestBody }) => {
+            appendCount += 1
+            for (const row of requestBody.values) {
+              storedRows.push(row)
+            }
+            return { data: {} }
+          }
+        }
+      }
+    }
+
+    const clientTimestamp = '2026-12-10T11:30:00.000Z'
+    const first = await handleCheckin({
+      body: {
+        userId: '1001',
+        email: 'martin@example.com',
+        turpostId: '42',
+        description: 'Offline tur',
+        clientTimestamp,
+        clientCheckinId: 'c_offline_abc123'
+      },
+      sheets: mockSheets,
+      spreadsheetId: 'sheet_1',
+      sheetBrukere: 'Brukere',
+      sheetSystem: 'System',
+      sheetInnsjekk: 'Innsjekk'
+    })
+
+    assert.equal(first.success, true)
+    assert.equal(first.checkin.id, 'c_offline_abc123')
+    assert.equal(first.checkin.timestamp, clientTimestamp)
+    assert.equal(appendCount, 1)
+
+    // Send samme clientCheckinId på nytt -> skal returnere eksisterende uten nytt append
+    const retry = await handleCheckin({
+      body: {
+        userId: '1001',
+        email: 'martin@example.com',
+        turpostId: '42',
+        description: 'Offline tur',
+        clientTimestamp,
+        clientCheckinId: 'c_offline_abc123'
+      },
+      sheets: mockSheets,
+      spreadsheetId: 'sheet_1',
+      sheetBrukere: 'Brukere',
+      sheetSystem: 'System',
+      sheetInnsjekk: 'Innsjekk'
+    })
+
+    assert.equal(retry.success, true)
+    assert.equal(retry.duplicate, true)
+    assert.equal(retry.checkin.id, 'c_offline_abc123')
+    assert.equal(retry.checkin.timestamp, clientTimestamp)
+    assert.equal(appendCount, 1)
   })
 })
 

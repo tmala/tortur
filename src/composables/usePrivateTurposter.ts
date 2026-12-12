@@ -692,19 +692,18 @@ export function usePrivateTurposter() {
   }
 
   /**
-   * Utfører en innsjekking på en privat turpost.
-   * Lagres KUN under brukeren selv:
-   * /<prefix>/brukere/<userId>/my_spots_checkins/<spotId>/<checkinId>.json
+   * Lagrer en privat turpost-innsjekking i Firebase RTDB etter at backend har returnert resultat.
+   * Kan gjenbrukes fra offline synk-kø for å gjenoppta etter backend-steg.
    */
-  async function submitPrivateCheckin(params: {
+  async function syncPrivateCheckinToFirebase(params: {
     userId: string
     userName: string
-    userEmail?: string
     post: TurpostItem
+    backendResult: CheckinResult
     description?: string
-    imageFile?: File | null
     visibility?: 'all' | 'friends' | 'private'
     trackId?: string
+    clientTimestamp?: string
   }): Promise<CheckinResult> {
     const cleanUserId = normalizeUserId(params.userId)
     if (!isValidUserId(cleanUserId)) {
@@ -715,21 +714,9 @@ export function usePrivateTurposter() {
       throw new Error('Firebase-konfigurasjon er ikke tilgjengelig.')
     }
 
-    // Opprett innsjekk og lagre bildet i Google Drive via Cloud Function backend.
-    // Vi setter skipFirebaseSync: true slik at useAuth ikke skriver til offentlig/privat-noder som vi måtte slettet etterpå.
-    const backendResult = await submitCheckin({
-      turpostId: String(params.post.id),
-      turpostName: params.post.name,
-      description: params.description || '',
-      imageFile: params.imageFile || undefined,
-      trackId: params.trackId || undefined,
-      visibility: 'private',
-      skipFirebaseSync: true
-    })
-
-    const checkinId = backendResult.id || `checkin_${Date.now()}`
-    const nowIso = backendResult.timestamp || new Date().toISOString()
-    const photoUrl = backendResult.imageUrl || ''
+    const checkinId = params.backendResult.id || `checkin_${Date.now()}`
+    const nowIso = params.clientTimestamp || params.backendResult.timestamp || new Date().toISOString()
+    const photoUrl = params.backendResult.imageUrl || ''
     const visibility = params.visibility || 'private'
 
     const checkinItem: FirebaseCheckinItem = {
@@ -737,14 +724,14 @@ export function usePrivateTurposter() {
       turpostId: String(params.post.id),
       turpostName: params.post.name,
       userId: cleanUserId,
-      userName: params.userName || backendResult.userName || 'Ukjent turgåer',
-      userAvatar: backendResult.userAvatar || '',
+      userName: params.userName || params.backendResult.userName || 'Ukjent turgåer',
+      userAvatar: params.backendResult.userAvatar || '',
       timestamp: nowIso,
-      description: params.description || backendResult.description || '',
+      description: params.description || params.backendResult.description || '',
       imageUrl: photoUrl,
       visibility,
       isPrivate: true,
-      trackId: params.trackId || backendResult.trackId || undefined
+      trackId: params.trackId || params.backendResult.trackId || undefined
     }
 
     const url = `${config.dbUrl}/${config.prefix}/brukere/${encodeURIComponent(cleanUserId)}/my_spots_checkins/${encodeURIComponent(String(params.post.id))}/${checkinId}.json`
@@ -774,13 +761,65 @@ export function usePrivateTurposter() {
       timestamp: nowIso,
       description: params.description || '',
       imageUrl: photoUrl,
-      userName: params.userName || backendResult.userName,
-      userAvatar: backendResult.userAvatar || '',
+      userName: params.userName || params.backendResult.userName,
+      userAvatar: params.backendResult.userAvatar || '',
       visibility,
       isPrivate: true,
       spotId: String(params.post.id),
-      trackId: params.trackId || backendResult.trackId || undefined
+      trackId: params.trackId || params.backendResult.trackId || undefined
     }
+  }
+
+  /**
+   * Utfører en innsjekking på en privat turpost.
+   * Lagres KUN under brukeren selv:
+   * /<prefix>/brukere/<userId>/my_spots_checkins/<spotId>/<checkinId>.json
+   */
+  async function submitPrivateCheckin(params: {
+    userId: string
+    userName: string
+    userEmail?: string
+    post: TurpostItem
+    description?: string
+    imageFile?: File | null
+    visibility?: 'all' | 'friends' | 'private'
+    trackId?: string
+    clientTimestamp?: string
+    clientCheckinId?: string
+  }): Promise<CheckinResult> {
+    const cleanUserId = normalizeUserId(params.userId)
+    if (!isValidUserId(cleanUserId)) {
+      throw new Error(`Ugyldig bruker-ID: ${params.userId}`)
+    }
+    const config = await getFirebaseConfig()
+    if (!config) {
+      throw new Error('Firebase-konfigurasjon er ikke tilgjengelig.')
+    }
+
+    // Opprett innsjekk og lagre bildet i Google Drive via Cloud Function backend.
+    // Vi setter skipFirebaseSync: true slik at useAuth ikke skriver til offentlig/privat-noder som vi måtte slettet etterpå.
+    const backendResult = await submitCheckin({
+      turpostId: String(params.post.id),
+      turpostName: params.post.name,
+      description: params.description || '',
+      imageFile: params.imageFile || undefined,
+      trackId: params.trackId || undefined,
+      visibility: 'private',
+      skipFirebaseSync: true,
+      clientTimestamp: params.clientTimestamp,
+      clientCheckinId: params.clientCheckinId,
+    })
+
+    return syncPrivateCheckinToFirebase({
+      userId: cleanUserId,
+      userName: params.userName,
+      post: params.post,
+      backendResult,
+      description: params.description,
+      visibility: params.visibility,
+      trackId: params.trackId,
+      clientTimestamp: params.clientTimestamp,
+    })
   }
 
   /**
@@ -1057,6 +1096,7 @@ export function usePrivateTurposter() {
     updatePrivateCheckin,
     updatePrivateCheckinImage,
     submitPrivateCheckin,
+    syncPrivateCheckinToFirebase,
     fetchSpotSuggestions,
     deleteSpotSuggestion,
     denySpotSuggestion,

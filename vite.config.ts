@@ -211,7 +211,7 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: /\/data\/.*\.json/i,
+            urlPattern: /\/data\/.*\.(?:json|csv|geojson)/i,
             handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'turposter-data-cache',

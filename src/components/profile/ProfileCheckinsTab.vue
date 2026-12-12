@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { Mountain, X } from '@lucide/vue'
+import { Mountain, X, CloudOff, RefreshCw, Trash2, Image as ImageIcon } from '@lucide/vue'
 import type { FirebaseCheckinItem } from '@/composables/useAuth'
+import { usePendingCheckins } from '@/composables/usePendingCheckins'
 import EditCheckinModal from '../EditCheckinModal.vue'
 import UserCheckinCard from './UserCheckinCard.vue'
 import MonthGroupHeader from '../MonthGroupHeader.vue'
@@ -31,6 +32,31 @@ const emit = defineEmits<{
 const editingCheckin = ref<FirebaseCheckinItem | null>(null)
 const lightboxImage = ref<string | null>(null)
 const expandedCheckinIds = ref<Set<string>>(new Set())
+
+const {
+  pending: pendingCheckins,
+  isSyncing: isSyncingPending,
+  syncNow: syncPendingNow,
+  remove: removePending,
+  retry: retryPending,
+} = usePendingCheckins()
+
+function formatPendingDate(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat('nb-NO', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+}
+
+async function handleDeletePending(localId: string, turpostName: string) {
+  if (!confirm(`Vil du slette den ventende innsjekkingen på ${turpostName}?`)) return
+  await removePending(localId, props.currentUserId)
+}
 
 const isExpanded = (id: string | number): boolean => {
   return expandedCheckinIds.value.has(String(id))
@@ -105,6 +131,74 @@ function handleCheckinDeleted(deletedId: string) {
 
     <!-- Scroll-område for innsjekkinger -->
     <div class="checkins-scroll-area">
+      <!-- Ventende innsjekkinger (lagret lokalt uten dekning) -->
+      <section
+        v-if="pendingCheckins.length > 0"
+        class="pending-checkins-section"
+        aria-label="Ventende innsjekkinger"
+      >
+        <div class="pending-section-header">
+          <div class="pending-section-title">
+            <CloudOff :size="14" aria-hidden="true" />
+            <span>Venter på dekning ({{ pendingCheckins.length }})</span>
+          </div>
+          <button
+            type="button"
+            class="btn-pending-sync-all"
+            :disabled="isSyncingPending"
+            @click="syncPendingNow(true)"
+          >
+            <RefreshCw :size="12" :class="{ spin: isSyncingPending }" aria-hidden="true" />
+            <span>{{ isSyncingPending ? 'Sender...' : 'Send nå' }}</span>
+          </button>
+        </div>
+
+        <ul role="list" class="pending-cards-list">
+          <li v-for="item in pendingCheckins" :key="item.localId" class="pending-card">
+            <div class="pending-card-main">
+              <div class="pending-card-title-row">
+                <span class="pending-card-name">{{ item.turpostName }}</span>
+                <span v-if="item.image" class="pending-photo-tag" title="Bilde lagret lokalt">
+                  <ImageIcon :size="11" aria-hidden="true" />
+                  <span>Bilde</span>
+                </span>
+                <span
+                  class="pending-status-pill"
+                  :class="item.status === 'failed' ? 'status-failed' : 'status-waiting'"
+                >
+                  {{ item.status === 'failed' ? 'Feilet' : 'Venter på sending' }}
+                </span>
+              </div>
+              <span class="pending-card-date">{{ formatPendingDate(item.clientTimestamp) }}</span>
+              <p v-if="item.description" class="pending-card-desc">{{ item.description }}</p>
+              <p v-if="item.lastError" class="pending-card-error">{{ item.lastError }}</p>
+            </div>
+
+            <div class="pending-card-actions">
+              <button
+                v-if="item.status === 'failed'"
+                type="button"
+                class="btn-pending-retry"
+                :disabled="isSyncingPending"
+                @click="retryPending(item.localId)"
+              >
+                Prøv igjen
+              </button>
+              <button
+                type="button"
+                class="btn-pending-delete"
+                :disabled="isSyncingPending"
+                :aria-label="`Slett ventende innsjekking på ${item.turpostName}`"
+                title="Slett ventende innsjekking"
+                @click="handleDeletePending(item.localId, item.turpostName)"
+              >
+                <Trash2 :size="13" aria-hidden="true" />
+              </button>
+            </div>
+          </li>
+        </ul>
+      </section>
+
       <!-- Laster -->
       <LoadingSpinner
         v-if="isLoading"
@@ -112,7 +206,7 @@ function handleCheckinDeleted(deletedId: string) {
       />
 
       <!-- Tom tilstand -->
-      <div v-else-if="sortedCheckins.length === 0" class="empty-state">
+      <div v-else-if="sortedCheckins.length === 0 && pendingCheckins.length === 0" class="empty-state">
         <div class="empty-icon-wrap">
           <Mountain :size="32" />
         </div>
@@ -278,6 +372,183 @@ function handleCheckinDeleted(deletedId: string) {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.pending-checkins-section {
+  margin-bottom: 14px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pending-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pending-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #fbbf24;
+}
+
+.btn-pending-sync-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-pending-sync-all:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.pending-cards-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pending-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.pending-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pending-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pending-card-name {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #f3f4f6;
+}
+
+.pending-photo-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.68rem;
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.14);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.pending-status-pill {
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.pending-status-pill.status-waiting {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.18);
+}
+
+.pending-status-pill.status-failed {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.18);
+}
+
+.pending-card-date {
+  font-size: 0.7rem;
+  color: #9ca3af;
+}
+
+.pending-card-desc {
+  margin: 2px 0 0;
+  font-size: 0.76rem;
+  color: #d1d5db;
+  line-height: 1.35;
+}
+
+.pending-card-error {
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  color: #fca5a5;
+}
+
+.pending-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-pending-retry {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-pending-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  background: rgba(239, 68, 68, 0.12);
+  color: #f87171;
+  cursor: pointer;
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .month-group {

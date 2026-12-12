@@ -357,6 +357,45 @@ export async function handleCheckin({
 
   const systemConfig = await fetchSystemConfig(sheets, spreadsheetId, sheetSystem)
 
+  // Idempotenssjekk: dersom klienten sender en clientCheckinId (f.eks. fra offline-kø),
+  // sjekk om denne innsjekkingen allerede er lagret for brukeren slik at vi unngår duplikater.
+  const requestedCheckinId =
+    typeof body.clientCheckinId === 'string' ? body.clientCheckinId.trim() : ''
+  if (requestedCheckinId) {
+    try {
+      const existingRes = await sheets.spreadsheets.values.get({
+        spreadsheetId,
+        range: `${sheetInnsjekk}!A:G`
+      })
+      const existingRows = existingRes.data.values || []
+      for (let i = 1; i < existingRows.length; i++) {
+        const row = existingRows[i] || []
+        const rowUserId = cellToString(row[0])
+        const rowCheckinId = cellToString(row[5])
+        if (rowCheckinId === requestedCheckinId && rowUserId === userId) {
+          return {
+            success: true,
+            duplicate: true,
+            checkin: {
+              id: rowCheckinId,
+              userId,
+              userName,
+              userAvatar,
+              turpostId: cellToString(row[1]) || turpostId,
+              timestamp: String(row[2] || ''),
+              description: String(row[3] || ''),
+              imageUrl: String(row[4] || ''),
+              trackId: String(row[6] || '')
+            },
+            systemConfig
+          }
+        }
+      }
+    } catch {
+      // Hvis oppslaget feiler, fortsetter vi som normalt med append
+    }
+  }
+
   // Håndter bilde
   let imageUrl = ''
   if (body.imageUrl) {
@@ -380,8 +419,14 @@ export async function handleCheckin({
     imageUrl = uploadRes.imageUrl || ''
   }
 
-  const checkinId = 'c_' + Date.now()
-  const timestamp = new Date().toISOString()
+  const checkinId = requestedCheckinId || 'c_' + Date.now()
+  let timestamp = new Date().toISOString()
+  if (typeof body.clientTimestamp === 'string' && body.clientTimestamp.trim()) {
+    const parsedClientDate = new Date(body.clientTimestamp.trim())
+    if (!Number.isNaN(parsedClientDate.getTime()) && parsedClientDate.getTime() <= Date.now() + 5 * 60_000) {
+      timestamp = parsedClientDate.toISOString()
+    }
+  }
   const description = String(body.description || '').trim()
   const trackId = String(body.trackId || '').trim()
 

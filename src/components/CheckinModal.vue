@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, useTemplateRef } from 'vue'
-import { Mountain, Camera, X, Check, Loader2, AlertCircle, Image as ImageIcon, Route } from '@lucide/vue'
+import { Mountain, Camera, X, Check, Loader2, AlertCircle, Image as ImageIcon, Route, CloudOff } from '@lucide/vue'
 import type { TurpostItem } from '@/composables/useTurposter'
-import { useAuth, type GoogleUser, type CheckinResult } from '@/composables/useAuth'
+import { useAuth, isNetworkUnavailableError, type GoogleUser, type CheckinResult } from '@/composables/useAuth'
 import { usePrivateTurposter } from '@/composables/usePrivateTurposter'
 import { useFriends, type CheckinVisibility } from '@/composables/useFriends'
+import { usePendingCheckins } from '@/composables/usePendingCheckins'
+import type { PendingCheckin } from '@/types/pendingCheckin'
 import { compressImageWithExif } from '@/utils/imageCompression'
 import { fetchWeatherSummary } from '@/services/weather'
 import { useGpsTrackStore, type SavedTrack } from '@/stores/gpsTrack'
@@ -29,11 +31,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'submitted', result: CheckinResult): void
+  (e: 'queued', entry: PendingCheckin): void
 }>()
 
 const { submitCheckin } = useAuth()
 const { submitPrivateCheckin } = usePrivateTurposter()
 const { defaultVisibility, setCheckinVisibility } = useFriends()
+const { enqueue: enqueuePendingCheckin } = usePendingCheckins()
 
 const description = ref('')
 const selectedFile = ref<File | null>(null)
@@ -41,6 +45,7 @@ const previewUrl = ref<string | null>(null)
 const isSubmitting = ref(false)
 const errorMessage = ref<string | null>(null)
 const isSuccess = ref(false)
+const isQueued = ref(false)
 const selectedVisibility = ref<CheckinVisibility>('all')
 const trackStore = useGpsTrackStore()
 const selectedTrackId = ref<string | null>(null)
@@ -150,6 +155,7 @@ watch(
       selectedTrackId.value = null
       isTrackPickerOpen.value = false
       lastSubmittedResult.value = null
+      isQueued.value = false
       void loadDefaultWeatherDescription()
     } else {
       abortWeatherFetch()
@@ -237,8 +243,39 @@ const handleSubmit = async () => {
   isSubmitting.value = true
   errorMessage.value = null
 
+  const fileToUpload = selectedFile.value
+  const trimmedDescription = description.value.trim()
+  const clientTimestamp = new Date().toISOString()
+
+  const enqueueOffline = async () => {
+    const queuedEntry = await enqueuePendingCheckin({
+      userId: props.user!.userId,
+      userName: props.user!.userName,
+      userEmail: props.user!.email,
+      kind: props.turpost!.isPrivate ? 'private' : 'public',
+      turpostId: props.turpost!.id,
+      turpostName: props.turpost!.name,
+      privatePost: props.turpost!.isPrivate ? props.turpost! : undefined,
+      description: trimmedDescription,
+      visibility: selectedVisibility.value,
+      trackId: selectedTrackId.value || undefined,
+      imageFile: fileToUpload,
+      clientTimestamp,
+    })
+    isQueued.value = true
+    emit('queued', queuedEntry)
+    setTimeout(() => {
+      if (props.isOpen) {
+        emit('close')
+      }
+    }, 2200)
+  }
+
   try {
-    const fileToUpload = selectedFile.value
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      await enqueueOffline()
+      return
+    }
 
     let result: CheckinResult
     if (props.turpost.isPrivate) {
@@ -250,19 +287,21 @@ const handleSubmit = async () => {
         userName: props.user.userName,
         userEmail: props.user.email,
         post: props.turpost,
-        description: description.value.trim(),
+        description: trimmedDescription,
         imageFile: fileToUpload,
         visibility: selectedVisibility.value,
-        trackId: selectedTrackId.value || undefined
+        trackId: selectedTrackId.value || undefined,
+        clientTimestamp,
       })
     } else {
       result = await submitCheckin({
         turpostId: props.turpost.id,
         turpostName: props.turpost.name,
-        description: description.value.trim(),
+        description: trimmedDescription,
         imageFile: fileToUpload,
         trackId: selectedTrackId.value || undefined,
-        visibility: selectedVisibility.value
+        visibility: selectedVisibility.value,
+        clientTimestamp,
       })
       if (result.id) {
         await setCheckinVisibility(result.id, selectedVisibility.value, {
@@ -284,6 +323,18 @@ const handleSubmit = async () => {
       }
     }, 1800)
   } catch (err: unknown) {
+    if (isNetworkUnavailableError(err)) {
+      try {
+        await enqueueOffline()
+        return
+      } catch (queueErr: unknown) {
+        errorMessage.value =
+          queueErr instanceof Error
+            ? queueErr.message
+            : 'Kunne ikke lagre innsjekkingen lokalt på enheten.'
+        return
+      }
+    }
     errorMessage.value = err instanceof Error ? err.message : 'Kunne ikke fullføre innsjekkingen. Prøv igjen.'
   } finally {
     isSubmitting.value = false
@@ -365,6 +416,18 @@ onUnmounted(() => {
             <p>Du er nå registrert på {{ turpost?.name }}. God tur videre!</p>
             <p v-if="selectedFile && !lastSubmittedResult?.imageUrl" class="image-warning-text">
               ⚠️ Innsjekkingen ble registrert, men bildet kunne ikke lagres på serveren.
+            </p>
+          </div>
+
+          <!-- Offline / lagret lokalt-tilstand -->
+          <div v-else-if="isQueued" class="success-state queued-state">
+            <div class="queued-icon-wrap">
+              <CloudOff :size="34" />
+            </div>
+            <h4>Lagret på enheten</h4>
+            <p>
+              Innsjekkingen på {{ turpost?.name }} er lagret lokalt og sendes automatisk når du får
+              mobildekning igjen.
             </p>
           </div>
 
@@ -1094,6 +1157,19 @@ onUnmounted(() => {
   justify-content: center;
   color: #ffffff;
   box-shadow: 0 8px 24px rgba(16, 185, 129, 0.45);
+  animation: pop-bounce 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.queued-icon-wrap {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(245, 158, 11, 0.45);
   animation: pop-bounce 0.4s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
