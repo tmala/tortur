@@ -192,3 +192,22 @@ Før kode leveres eller markeres som ferdig, må følgende kjøres og verifisere
 - **Test stores** med `setActivePinia(createPinia())` i `beforeEach`.
 - **Test komponenter** med `mount` eller `shallowMount` fra `@vue/test-utils`.
 - **Mock eksterne avhengigheter** (`localStorage`, `fetch`, `EventSource`, Google GIS).
+
+---
+
+## 10. Diff for npm-pakker (PR-beskrivelse)
+
+Når brukeren ber om f.eks. **«lag diff for npm-pakker»**, skal du:
+
+1. Sammenligne `package-lock.json` i working tree mot `HEAD` (eller `HEAD` mot `HEAD~1` hvis working tree er ren for `package-lock.json`).
+2. Sjekke om `version` i `package.json` også er endret.
+3. Deduplisere identiske oppdateringer på flere stier og gruppere tilhørende plattform-/underpakker med samme versjonsendring (f.eks. `rollup (+ 26 @rollup/rollup-*)`, `rolldown (+ 16 @rolldown/binding-*)`, `@babel/* (N pakker)`, `firebase (+ N @firebase/*)`).
+4. Presentere hovedpakkene som en **Markdown-tabell inne i en kodeblokk** (` ```markdown `) med nøyaktig justerte kolonner og like innrykk for versjonene:
+
+   ````markdown
+   | Pakkenavn   | Old-version | New-version |
+   | ----------- | ----------- | ----------- |
+   | pakke-navn  | 1.0.0       | 1.0.1       |
+   ````
+
+5. Legge til en kort linje under kodeblokken dersom `version` i `package.json` også er bumpet (eller nevne hvis ingen pakker ble lagt til/fjernet).

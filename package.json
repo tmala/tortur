@@ -1,6 +1,6 @@
 {
   "name": "tortur",
-  "version": "0.3.80",
+  "version": "0.3.81",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,10 +11,13 @@
     "build:icons": "node scripts/generate-favicons.js",
     "build": "npm run build:data && run-p type-check \"build-only {@}\" --",
     "preview": "vite preview",
+    "test": "vitest run",
     "test:unit": "vitest",
+    "test:backend": "npm --prefix scripts/drive-upload-function test",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:report": "playwright show-report",
+    "test:all": "run-s --continue-on-error test test:backend test:e2e",
     "build-only": "vite build",
     "type-check": "vue-tsc --build",
     "lint": "run-s \"lint:*\"",
