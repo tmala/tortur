@@ -687,6 +687,134 @@ describe('TurpostCheckinsModal', () => {
     expect(text).toContain('Deg')
     expect(text).toContain('Kun meg')
   })
+
+  it('groups checkins by month and year with latest month expanded by default', async () => {
+    const { useAppStateStore } = await import('../stores/appState')
+    const appState = useAppStateStore()
+    appState.myCheckins = [
+      {
+        id: 'chk_dec',
+        turpostId: 'tp_floyen',
+        turpostName: 'Fløyen',
+        userId: 'user_me',
+        userName: 'Tor Mala',
+        userAvatar: '',
+        timestamp: '2026-12-15T12:00:00Z',
+        description: 'Desembertur',
+        imageUrl: '',
+        visibility: 'friends'
+      },
+      {
+        id: 'chk_nov',
+        turpostId: 'tp_floyen',
+        turpostName: 'Fløyen',
+        userId: 'user_me',
+        userName: 'Tor Mala',
+        userAvatar: '',
+        timestamp: '2026-11-10T12:00:00Z',
+        description: 'Novembertur',
+        imageUrl: '',
+        visibility: 'friends'
+      }
+    ]
+
+    mount(TurpostCheckinsModal, {
+      props: {
+        isOpen: true,
+        turpost: {
+          id: 'tp_floyen',
+          name: 'Fløyen',
+          lat: 60.3945,
+          lng: 5.3433,
+          alt: 316
+        },
+        isLoggedIn: true,
+        hasVisited: true,
+        currentUserId: 'user_me'
+      }
+    })
+
+    await flushPromises()
+
+    const monthHeaders = Array.from(document.body.querySelectorAll('.month-group-header')) as HTMLButtonElement[]
+    expect(monthHeaders.length).toBe(2)
+    expect(monthHeaders[0]!.textContent).toContain('Desember 2026')
+    expect(monthHeaders[1]!.textContent).toContain('November 2026')
+
+    // Nyeste måned er utvidet som standard, eldre måned er minimert
+    expect(monthHeaders[0]!.getAttribute('aria-expanded')).toBe('true')
+    expect(monthHeaders[1]!.getAttribute('aria-expanded')).toBe('false')
+    expect(document.body.textContent).toContain('Desembertur')
+    expect(document.body.textContent).not.toContain('Novembertur')
+
+    // Klikk på eldre måned -> åpner denne gruppen
+    monthHeaders[1]!.click()
+    await flushPromises()
+    expect(monthHeaders[1]!.getAttribute('aria-expanded')).toBe('true')
+    expect(document.body.querySelectorAll('.checkin-item').length).toBe(2)
+  })
+
+  it('keeps latest month expanded even when older checkins arrive before newer ones', async () => {
+    const { useAppStateStore } = await import('../stores/appState')
+    const appState = useAppStateStore()
+    appState.myCheckins = [
+      {
+        id: 'chk_sep',
+        turpostId: 'tp_floyen',
+        turpostName: 'Fløyen',
+        userId: 'user_me',
+        userName: 'Tor Mala',
+        userAvatar: '',
+        timestamp: '2026-09-10T12:00:00Z',
+        description: 'Septembertur',
+        imageUrl: '',
+        visibility: 'friends'
+      }
+    ]
+
+    mount(TurpostCheckinsModal, {
+      props: {
+        isOpen: true,
+        turpost: {
+          id: 'tp_floyen',
+          name: 'Fløyen',
+          lat: 60.3945,
+          lng: 5.3433,
+          alt: 316
+        },
+        isLoggedIn: true,
+        hasVisited: true,
+        currentUserId: 'user_me'
+      }
+    })
+
+    await flushPromises()
+
+    // Nyere måned ankommer etterpå (f.eks. fra neste asynkrone kall)
+    appState.myCheckins = [
+      ...appState.myCheckins,
+      {
+        id: 'chk_dec',
+        turpostId: 'tp_floyen',
+        turpostName: 'Fløyen',
+        userId: 'user_me',
+        userName: 'Tor Mala',
+        userAvatar: '',
+        timestamp: '2026-12-15T12:00:00Z',
+        description: 'Desembertur',
+        imageUrl: '',
+        visibility: 'friends'
+      }
+    ]
+
+    await flushPromises()
+
+    const monthHeaders = Array.from(document.body.querySelectorAll('.month-group-header')) as HTMLButtonElement[]
+    expect(monthHeaders.length).toBe(2)
+    expect(monthHeaders[0]!.textContent).toContain('Desember 2026')
+    expect(monthHeaders[0]!.getAttribute('aria-expanded')).toBe('true')
+    expect(monthHeaders[1]!.getAttribute('aria-expanded')).toBe('false')
+  })
 })
 
 describe('UserProfileMenu', () => {

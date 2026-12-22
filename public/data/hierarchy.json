@@ -1600,7 +1600,7 @@
   {
     "name": "Vestland",
     "slug": "vestland",
-    "count": 6257,
+    "count": 6258,
     "kommuner": [
       {
         "name": "Alver",
@@ -1635,7 +1635,7 @@
       {
         "name": "Bergen",
         "slug": "bergen",
-        "count": 242
+        "count": 243
       },
       {
         "name": "Bjørnafjorden",
