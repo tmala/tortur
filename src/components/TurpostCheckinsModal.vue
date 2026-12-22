@@ -11,6 +11,8 @@ import { useFirebaseTracks } from '@/composables/useFirebaseTracks'
 import EditCheckinModal from './EditCheckinModal.vue'
 import CheckinSocialSection from './CheckinSocialSection.vue'
 import ZoomableImage from './ZoomableImage.vue'
+import MonthGroupHeader from './MonthGroupHeader.vue'
+import { useMonthGroups } from '@/composables/useMonthGroups'
 import {
   type GeoLocationState,
   calculateDistanceMeters,
@@ -128,6 +130,45 @@ const sortedPrivateCheckins = computed(() => {
 const displayedCheckins = computed(() => {
   return activeTab.value === 'private' ? sortedPrivateCheckins.value : sortedPublicCheckins.value
 })
+
+const {
+  monthGroups,
+  isMonthExpanded,
+  toggleMonth,
+  collapseAll,
+  resetToLatest,
+} = useMonthGroups(displayedCheckins, {
+  getDate: (item) => item.timestamp || 0,
+})
+
+const hasUserToggledMonth = ref(false)
+
+function handleToggleMonth(key: string) {
+  hasUserToggledMonth.value = true
+  toggleMonth(key)
+}
+
+watch(
+  [() => props.isOpen, () => props.turpost?.id, activeTab],
+  ([open]) => {
+    hasUserToggledMonth.value = false
+    if (!open) {
+      collapseAll()
+      return
+    }
+    resetToLatest()
+  },
+)
+
+watch(
+  monthGroups,
+  (groups) => {
+    if (props.isOpen && groups.length > 0 && !hasUserToggledMonth.value) {
+      resetToLatest()
+    }
+  },
+  { flush: 'sync' },
+)
 
 // Avstand til turposten
 const distance = computed(() => {
@@ -646,102 +687,120 @@ onUnmounted(() => {
                 </button>
               </div>
 
-              <div
-                v-for="(item, idx) in displayedCheckins"
-                :key="item.id"
-                class="checkin-item"
-                :class="{
-                  'is-own': item.userId === currentUserId,
-                  'is-private-item': activeTab === 'private',
-                  'is-collapsed': !isCheckinExpanded(item.id, idx)
-                }"
-              >
+              <div class="month-groups-list">
                 <div
-                  class="item-header"
-                  @click="toggleCheckinExpand(item.id, idx)"
-                  :title="isCheckinExpanded(item.id, idx) ? 'Klikk for å minimere' : 'Klikk for å ekspandere'"
+                  v-for="(group, groupIdx) in monthGroups"
+                  :key="group.key"
+                  class="month-group"
                 >
-                  <div class="user-meta">
-                    <img
-                      v-if="item.userAvatar"
-                      :src="item.userAvatar"
-                      :alt="item.userName"
-                      class="avatar-img"
-                    />
-                    <div v-else class="avatar-fallback">
-                      <User :size="16" />
-                    </div>
-                    <div class="user-details">
-                      <span class="name">
-                        {{ item.userName || 'Turgåer' }}
-                        <span v-if="item.userId === currentUserId" class="own-tag">Deg</span>
-                        <span v-if="activeTab === 'private'" class="private-tag" title="Privat turpost">
-                          <Lock :size="10" /> Privat
-                        </span>
-                        <span v-else-if="item.visibility === 'friends'" class="vis-tag friends" title="Synlig for venner">
-                          <Users :size="10" /> Venner
-                        </span>
-                        <span v-else-if="item.visibility === 'private'" class="vis-tag private" title="Kun synlig for deg">
-                          <Lock :size="10" /> Kun meg
-                        </span>
-                        <span v-else class="vis-tag all" title="Synlig for alle">
-                          <Globe :size="10" /> Alle
-                        </span>
-                      </span>
-                      <span class="date">
-                        <Calendar :size="12" />
-                        {{ formatDate(item.timestamp) }}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div class="item-header-right">
-                    <!-- Chevron for ekspandér / minimer -->
-                    <ChevronDown
-                      :size="16"
-                      class="chevron-expand"
-                      :class="{ 'is-open': isCheckinExpanded(item.id, idx) }"
-                    />
-                  </div>
-                </div>
-
-                <!-- Ekspandert innhold (beskrivelse, bilde, reaksjoner og kommentarer) -->
-                <div v-if="isCheckinExpanded(item.id, idx)" class="item-expanded-content">
-                  <!-- Beskrivelse -->
-                  <p v-if="item.description" class="item-desc">{{ item.description }}</p>
-
-                  <!-- Tilknyttet GPS-spor -->
-                  <div v-if="item.trackId" class="checkin-track-bar">
-                    <button
-                      type="button"
-                      class="btn-view-attached-track"
-                      title="Vis spor på kart"
-                      aria-label="Vis spor på kart"
-                      @click.stop="handleViewTrackOnMap(item)"
-                    >
-                      <Route :size="13" />
-                      <span>Vis spor på kart</span>
-                    </button>
-                  </div>
-
-                  <!-- Bilde -->
-                  <div v-if="item.imageUrl" class="item-photo-wrap" @click="selectedImage = item.imageUrl">
-                    <img :src="item.imageUrl" alt="Bilde fra turposten" class="item-photo" loading="lazy" />
-                    <div class="photo-overlay">
-                      <span>🔍 Vis full størrelse</span>
-                    </div>
-                  </div>
-
-                  <!-- Reaksjoner, kommentarer og handlinger -->
-                  <CheckinSocialSection
-                    :checkin="item"
-                    :current-user-id="currentUserId"
-                    :is-private="activeTab === 'private'"
-                    :spot-id="matchingPrivateSpot ? String(matchingPrivateSpot.id) : (turpost?.isPrivate ? String(turpost.id) : undefined)"
-                    :show-edit-button="true"
-                    @updated="handleSocialUpdated"
-                    @edit="editingCheckin = item"
+                  <MonthGroupHeader
+                    :label="group.label"
+                    :count="group.items.length"
+                    :is-expanded="isMonthExpanded(group.key)"
+                    :accent-color="activeTab === 'private' ? '#f59e0b' : '#38bdf8'"
+                    @toggle="handleToggleMonth(group.key)"
                   />
+
+                  <div v-if="isMonthExpanded(group.key)" class="month-items-list">
+                    <div
+                      v-for="(item, idx) in group.items"
+                      :key="item.id"
+                      class="checkin-item"
+                      :class="{
+                        'is-own': item.userId === currentUserId,
+                        'is-private-item': activeTab === 'private',
+                        'is-collapsed': !isCheckinExpanded(item.id, groupIdx === 0 ? idx : 999)
+                      }"
+                    >
+                      <div
+                        class="item-header"
+                        @click="toggleCheckinExpand(item.id, groupIdx === 0 ? idx : 999)"
+                        :title="isCheckinExpanded(item.id, groupIdx === 0 ? idx : 999) ? 'Klikk for å minimere' : 'Klikk for å ekspandere'"
+                      >
+                        <div class="user-meta">
+                          <img
+                            v-if="item.userAvatar"
+                            :src="item.userAvatar"
+                            :alt="item.userName"
+                            class="avatar-img"
+                          />
+                          <div v-else class="avatar-fallback">
+                            <User :size="16" />
+                          </div>
+                          <div class="user-details">
+                            <span class="name">
+                              {{ item.userName || 'Turgåer' }}
+                              <span v-if="item.userId === currentUserId" class="own-tag">Deg</span>
+                              <span v-if="activeTab === 'private'" class="private-tag" title="Privat turpost">
+                                <Lock :size="10" /> Privat
+                              </span>
+                              <span v-else-if="item.visibility === 'friends'" class="vis-tag friends" title="Synlig for venner">
+                                <Users :size="10" /> Venner
+                              </span>
+                              <span v-else-if="item.visibility === 'private'" class="vis-tag private" title="Kun synlig for deg">
+                                <Lock :size="10" /> Kun meg
+                              </span>
+                              <span v-else class="vis-tag all" title="Synlig for alle">
+                                <Globe :size="10" /> Alle
+                              </span>
+                            </span>
+                            <span class="date">
+                              <Calendar :size="12" />
+                              {{ formatDate(item.timestamp) }}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div class="item-header-right">
+                          <!-- Chevron for ekspandér / minimer -->
+                          <ChevronDown
+                            :size="16"
+                            class="chevron-expand"
+                            :class="{ 'is-open': isCheckinExpanded(item.id, groupIdx === 0 ? idx : 999) }"
+                          />
+                        </div>
+                      </div>
+
+                      <!-- Ekspandert innhold (beskrivelse, bilde, reaksjoner og kommentarer) -->
+                      <div v-if="isCheckinExpanded(item.id, groupIdx === 0 ? idx : 999)" class="item-expanded-content">
+                        <!-- Beskrivelse -->
+                        <p v-if="item.description" class="item-desc">{{ item.description }}</p>
+
+                        <!-- Tilknyttet GPS-spor -->
+                        <div v-if="item.trackId" class="checkin-track-bar">
+                          <button
+                            type="button"
+                            class="btn-view-attached-track"
+                            title="Vis spor på kart"
+                            aria-label="Vis spor på kart"
+                            @click.stop="handleViewTrackOnMap(item)"
+                          >
+                            <Route :size="13" />
+                            <span>Vis spor på kart</span>
+                          </button>
+                        </div>
+
+                        <!-- Bilde -->
+                        <div v-if="item.imageUrl" class="item-photo-wrap" @click="selectedImage = item.imageUrl">
+                          <img :src="item.imageUrl" alt="Bilde fra turposten" class="item-photo" loading="lazy" />
+                          <div class="photo-overlay">
+                            <span>🔍 Vis full størrelse</span>
+                          </div>
+                        </div>
+
+                        <!-- Reaksjoner, kommentarer og handlinger -->
+                        <CheckinSocialSection
+                          :checkin="item"
+                          :current-user-id="currentUserId"
+                          :is-private="activeTab === 'private'"
+                          :spot-id="matchingPrivateSpot ? String(matchingPrivateSpot.id) : (turpost?.isPrivate ? String(turpost.id) : undefined)"
+                          :show-edit-button="true"
+                          @updated="handleSocialUpdated"
+                          @edit="editingCheckin = item"
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1208,6 +1267,24 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.month-groups-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.month-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.month-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .checkin-item {
