@@ -13,6 +13,12 @@ updates:
       day: 'monday'
       time: '07:00'
       timezone: 'Europe/Oslo'
+    # Vent noen dager etter ny publisering for å redusere supply-chain-risiko
+    cooldown:
+      default-days: 5
+      semver-major-days: 14
+      semver-minor-days: 5
+      semver-patch-days: 3
     # Maksimalt antall åpne PR-er samtidig så du ikke drukner
     open-pull-requests-limit: 5
     # Gruppering: Slår sammen oppdateringer til færre, ryddige PR-er
